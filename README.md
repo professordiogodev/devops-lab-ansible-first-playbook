@@ -10,7 +10,7 @@
 
 1. **Fork** this repository to your own GitHub account (button at the top right).
 2. Clone **your fork** in your Ubuntu environment (WSL on Windows, your OrbStack machine on Mac).
-3. Read the lab below (the same text is in [`LAB.md`](LAB.md)) and follow the mission.
+3. Read the lab below (the same text is in [`LAB.md`](LAB.md)) and follow the mission. A word in angle brackets in a command, like `<handle>` or `<id>`, is a placeholder: replace it, brackets included, with your own value.
 4. Answer the questions in [`SUBMISSION.md`](SUBMISSION.md). Where a question asks for output, paste it in a code block. No screenshots needed.
 5. Commit and push. Open the **Actions** tab of your fork (click *I understand my workflows, go ahead and enable them* the first time). The **Lab check** shows what is still missing.
 6. When the check is green, **submit the URL of your fork** in the course platform.
@@ -22,7 +22,7 @@
 
 ## 🎬 The situation
 
-<p align="center"><img src="assets/gifs/situation.gif" width="300" alt="Three servers, one drifted to an old nginx version; the playbook repairs it and the next run changes nothing"></p>
+<p align="center"><img src="assets/gifs/situation.gif?v=74ff012a" width="300" alt="Three servers, one drifted to an old nginx version; the playbook repairs it and the next run changes nothing"></p>
 
 ```text
 CONFIGURATION AUDIT - the polls application servers
@@ -65,15 +65,19 @@ It builds three small Ubuntu 24.04 servers (they run systemd and an SSH daemon, 
 If you do not have Ansible:
 
 ```bash
-pipx install ansible-core        # or: python3 -m pip install --user ansible-core
+sudo apt-get install -y pipx
+pipx ensurepath                  # then close and reopen your terminal so the new PATH is used
+pipx install ansible-core
 ansible --version
 ```
+
+(On Ubuntu 24.04 plain `pip install --user` is refused with *externally-managed-environment*: that is why `pipx` is used. It gives Ansible its own private Python environment.) You will run `ansible` and `ansible-playbook` from the lab folder, so every command in this lab happens **on your machine**, in your Ubuntu terminal; the servers are reached only through Ansible (or the one `ssh` of Part 1).
 
 <p align="center"><img src="assets/divider.svg" alt="" width="100%"></p>
 
 ## Part 1 - Do it by hand once
 
-<p align="center"><img src="assets/gifs/recon.gif" width="640" alt="Terminal recording: three server containers with their SSH ports, and a manual SSH login to one of them"></p>
+<p align="center"><img src="assets/gifs/recon.gif?v=8a99ee02" width="640" alt="Terminal recording: three server containers with their SSH ports, and a manual SSH login to one of them"></p>
 
 Log in to the web server:
 
@@ -94,6 +98,43 @@ Ansible needs two things before it can do anything: a list of machines and the s
 
 1. Fill in `inventory.ini`. You need the groups `web`, `app` and `db` (one host each, named `pa-web`, `pa-app`, `pa-db`) and a group `servers` that **contains the three groups** (a group of groups: `[servers:children]`). The user and key are the same for every server, so set them once for the group, not three times. Also set `ansible_ssh_common_args=-o IdentitiesOnly=yes`: if your SSH agent holds many keys, SSH offers them all before the right one and the server hangs up with *Too many authentication failures*.
 2. Create `ansible.cfg` so you do not have to type `-i inventory.ini` every time. Tell it which inventory to use, that the servers' host keys are not checked (**only acceptable here**: the servers are brand new every time), and that Ansible should find the Python interpreter by itself.
+<details>
+<summary>Show the two files (read them, then type them yourself)</summary>
+
+`inventory.ini` (the ports come from the table `setup.sh` printed: 2221, 2222, 2223; `[servers:vars]` holds what is the same for every host):
+
+```ini
+[web]
+pa-web ansible_host=127.0.0.1 ansible_port=2221
+
+[app]
+pa-app ansible_host=127.0.0.1 ansible_port=2222
+
+[db]
+pa-db ansible_host=127.0.0.1 ansible_port=2223
+
+[servers:children]
+web
+app
+db
+
+[servers:vars]
+ansible_user=deploy
+ansible_ssh_private_key_file=keys/id_ed25519
+ansible_ssh_common_args=-o IdentitiesOnly=yes
+```
+
+`ansible.cfg` (it must sit in the folder you run Ansible from):
+
+```ini
+[defaults]
+inventory = inventory.ini
+host_key_checking = False
+interpreter_python = auto_silent
+```
+
+</details>
+
 3. Look at what you wrote:
 
 ```bash
@@ -138,7 +179,38 @@ Open `site.yml`. The first play targets the group `servers` and does the same th
 | Directory `/opt/pollie`, owned by `pollie` | module `file` |
 | `/etc/motd` containing `Managed by Ansible` and the server's inventory name | module `copy` with `content:`, and the variable `inventory_hostname` |
 
-Remember `become: true` at play level (the servers need root, the SSH user is `deploy`). Look up each module in the documentation: `ansible-doc ansible.builtin.apt` works offline.
+Remember `become: true` at play level (the servers need root, the SSH user is `deploy`).
+
+<details>
+<summary>Show how a play and its first tasks are laid out</summary>
+
+YAML is strict: **spaces only, never tabs**, and each level is indented two spaces. A play is a list item (`- name:`), its tasks are a list under `tasks:`, and each task is a module name with its options underneath:
+
+```yaml
+---
+- name: Baseline for every server
+  hosts: servers
+  become: true
+  tasks:
+    - name: Base packages
+      ansible.builtin.apt:
+        name: [curl, htop, jq]
+        state: present
+        update_cache: true
+
+    - name: Group pollie
+      ansible.builtin.group:
+        name: pollie
+        system: true
+
+    # the user, the directory and /etc/motd follow the same pattern:
+    # task name, module, options. Look each module up with ansible-doc.
+```
+
+Check the file at any time without touching the servers: `ansible-playbook site.yml --syntax-check`.
+
+</details>
+ Look up each module in the documentation: `ansible-doc ansible.builtin.apt` works offline.
 
 Run it:
 
@@ -163,6 +235,34 @@ Add a second play for the group `web`:
 4. Render it to `/etc/nginx/conf.d/pollie.conf` with the `template` module.
 5. Make sure Nginx is `started` and `enabled`.
 6. Reload Nginx **only when something changed**, using a **handler**: give the config and default-site tasks `notify: Reload nginx`, and define the handler in a `handlers:` section of the play.
+
+<details>
+<summary>Show how a task notifies a handler</summary>
+
+A handler is a task that only runs when another task reports `changed`. It sits at the same level as `tasks:`:
+
+```yaml
+- name: Web server
+  hosts: web
+  become: true
+  tasks:
+    - name: Nginx config
+      ansible.builtin.template:
+        src: pollie.conf.j2
+        dest: /etc/nginx/conf.d/pollie.conf
+        mode: "0644"
+      notify: Reload nginx          # must match the handler's name exactly
+
+    # install nginx, remove the default site, copy the web files, start and enable nginx: yours
+
+  handlers:
+    - name: Reload nginx
+      ansible.builtin.service:
+        name: nginx
+        state: reloaded
+```
+
+</details>
 
 Run it. Then test from your machine:
 
@@ -221,7 +321,7 @@ Check the website again, and run the playbook once more to see `changed=0`.
 
 ## Part 6 - Prove it
 
-<p align="center"><img src="assets/gifs/verify.gif" width="640" alt="Terminal recording: verify.sh ending with ALL CHECKS PASSED 35 of 35"></p>
+<p align="center"><img src="assets/gifs/verify.gif?v=9a5036ee" width="640" alt="Terminal recording: verify.sh ending with ALL CHECKS PASSED 35 of 35"></p>
 
 ```bash
 ./verify.sh
@@ -244,7 +344,7 @@ It reads your inventory, runs your playbook against the servers, checks the stat
 <!-- teardown:start (generated by labs.py, do not edit) -->
 ## Tear down (mandatory)
 
-<p align="center"><img src="assets/gifs/teardown.gif" width="640" alt="Terminal recording: teardown.sh then verify-teardown.sh ending with TEARDOWN VERIFIED 9 of 9"></p>
+<p align="center"><img src="assets/gifs/teardown.gif?v=0299e88c" width="640" alt="Terminal recording: teardown.sh then verify-teardown.sh ending with TEARDOWN VERIFIED 9 of 9"></p>
 
 Resources left behind cost money, keep doors open and pollute the next lab. Removing what you created is part of the job, so it is part of the submission: **you must prove it is gone**.
 

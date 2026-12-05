@@ -42,9 +42,13 @@ It builds three small Ubuntu 24.04 servers (they run systemd and an SSH daemon, 
 If you do not have Ansible:
 
 ```bash
-pipx install ansible-core        # or: python3 -m pip install --user ansible-core
+sudo apt-get install -y pipx
+pipx ensurepath                  # then close and reopen your terminal so the new PATH is used
+pipx install ansible-core
 ansible --version
 ```
+
+(On Ubuntu 24.04 plain `pip install --user` is refused with *externally-managed-environment*: that is why `pipx` is used. It gives Ansible its own private Python environment.) You will run `ansible` and `ansible-playbook` from the lab folder, so every command in this lab happens **on your machine**, in your Ubuntu terminal; the servers are reached only through Ansible (or the one `ssh` of Part 1).
 
 ---
 
@@ -68,6 +72,43 @@ Ansible needs two things before it can do anything: a list of machines and the s
 
 1. Fill in `inventory.ini`. You need the groups `web`, `app` and `db` (one host each, named `pa-web`, `pa-app`, `pa-db`) and a group `servers` that **contains the three groups** (a group of groups: `[servers:children]`). The user and key are the same for every server, so set them once for the group, not three times. Also set `ansible_ssh_common_args=-o IdentitiesOnly=yes`: if your SSH agent holds many keys, SSH offers them all before the right one and the server hangs up with *Too many authentication failures*.
 2. Create `ansible.cfg` so you do not have to type `-i inventory.ini` every time. Tell it which inventory to use, that the servers' host keys are not checked (**only acceptable here**: the servers are brand new every time), and that Ansible should find the Python interpreter by itself.
+<details>
+<summary>Show the two files (read them, then type them yourself)</summary>
+
+`inventory.ini` (the ports come from the table `setup.sh` printed: 2221, 2222, 2223; `[servers:vars]` holds what is the same for every host):
+
+```ini
+[web]
+pa-web ansible_host=127.0.0.1 ansible_port=2221
+
+[app]
+pa-app ansible_host=127.0.0.1 ansible_port=2222
+
+[db]
+pa-db ansible_host=127.0.0.1 ansible_port=2223
+
+[servers:children]
+web
+app
+db
+
+[servers:vars]
+ansible_user=deploy
+ansible_ssh_private_key_file=keys/id_ed25519
+ansible_ssh_common_args=-o IdentitiesOnly=yes
+```
+
+`ansible.cfg` (it must sit in the folder you run Ansible from):
+
+```ini
+[defaults]
+inventory = inventory.ini
+host_key_checking = False
+interpreter_python = auto_silent
+```
+
+</details>
+
 3. Look at what you wrote:
 
 ```bash
@@ -110,7 +151,38 @@ Open `site.yml`. The first play targets the group `servers` and does the same th
 | Directory `/opt/pollie`, owned by `pollie` | module `file` |
 | `/etc/motd` containing `Managed by Ansible` and the server's inventory name | module `copy` with `content:`, and the variable `inventory_hostname` |
 
-Remember `become: true` at play level (the servers need root, the SSH user is `deploy`). Look up each module in the documentation: `ansible-doc ansible.builtin.apt` works offline.
+Remember `become: true` at play level (the servers need root, the SSH user is `deploy`).
+
+<details>
+<summary>Show how a play and its first tasks are laid out</summary>
+
+YAML is strict: **spaces only, never tabs**, and each level is indented two spaces. A play is a list item (`- name:`), its tasks are a list under `tasks:`, and each task is a module name with its options underneath:
+
+```yaml
+---
+- name: Baseline for every server
+  hosts: servers
+  become: true
+  tasks:
+    - name: Base packages
+      ansible.builtin.apt:
+        name: [curl, htop, jq]
+        state: present
+        update_cache: true
+
+    - name: Group pollie
+      ansible.builtin.group:
+        name: pollie
+        system: true
+
+    # the user, the directory and /etc/motd follow the same pattern:
+    # task name, module, options. Look each module up with ansible-doc.
+```
+
+Check the file at any time without touching the servers: `ansible-playbook site.yml --syntax-check`.
+
+</details>
+ Look up each module in the documentation: `ansible-doc ansible.builtin.apt` works offline.
 
 Run it:
 
@@ -134,6 +206,34 @@ Add a second play for the group `web`:
 4. Render it to `/etc/nginx/conf.d/pollie.conf` with the `template` module.
 5. Make sure Nginx is `started` and `enabled`.
 6. Reload Nginx **only when something changed**, using a **handler**: give the config and default-site tasks `notify: Reload nginx`, and define the handler in a `handlers:` section of the play.
+
+<details>
+<summary>Show how a task notifies a handler</summary>
+
+A handler is a task that only runs when another task reports `changed`. It sits at the same level as `tasks:`:
+
+```yaml
+- name: Web server
+  hosts: web
+  become: true
+  tasks:
+    - name: Nginx config
+      ansible.builtin.template:
+        src: pollie.conf.j2
+        dest: /etc/nginx/conf.d/pollie.conf
+        mode: "0644"
+      notify: Reload nginx          # must match the handler's name exactly
+
+    # install nginx, remove the default site, copy the web files, start and enable nginx: yours
+
+  handlers:
+    - name: Reload nginx
+      ansible.builtin.service:
+        name: nginx
+        state: reloaded
+```
+
+</details>
 
 Run it. Then test from your machine:
 
