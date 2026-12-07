@@ -35,6 +35,8 @@ Fork this repository, clone your fork, and run:
 ./setup.sh
 ```
 
+Run it **without** `sudo`.
+
 It builds three small Ubuntu 24.04 servers (they run systemd and an SSH daemon, like real ones), creates an SSH key in `keys/` and clones Pollie. Read the table it prints. Nothing is installed on the servers yet, not even Nginx.
 
 > **Why containers?** They behave like servers for our purpose: you reach them over SSH, you become root with `sudo`, you install with `apt` and manage services with `systemd`. Ansible cannot tell the difference, and they cost nothing.
