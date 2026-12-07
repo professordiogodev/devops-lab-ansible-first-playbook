@@ -184,6 +184,7 @@ YAML is strict: **spaces only, never tabs**, and each level is indented two spac
 Check the file at any time without touching the servers: `ansible-playbook site.yml --syntax-check`.
 
 </details>
+
  Look up each module in the documentation: `ansible-doc ansible.builtin.apt` works offline.
 
 Run it:
