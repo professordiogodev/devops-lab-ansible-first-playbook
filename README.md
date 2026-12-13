@@ -25,7 +25,7 @@
 
 ## 🎬 The situation
 
-<p align="center"><img src="assets/gifs/situation.gif?v=74ff012a" width="300" alt="Three servers, one drifted to an old nginx version; the playbook repairs it and the next run changes nothing"></p>
+<p align="center"><img src="assets/gifs/situation.gif?v=8643488d" width="300" alt="Three servers, one drifted to an old nginx version; the playbook repairs it and the next run changes nothing"></p>
 
 ```text
 CONFIGURATION AUDIT - the polls application servers
